@@ -1,8 +1,10 @@
 # OpsPilot – AI-assisted triage for IT operations
- 
+
+![CI](https://github.com/Mychal003/opspilot/actions/workflows/ci.yml/badge.svg)
+
 OpsPilot takes IT tickets (e-mail, forms) and monitoring alerts (PRTG, Meraki), and does the
 first-line work an operations engineer would otherwise do by hand:
- 
+
 1. **Classifies** the ticket – category (network / server / access / application / hardware / noise)
    and priority **P1–P4** (impact × urgency).
 2. **Runs read-only diagnostics** on the affected host – DNS, ping, TCP port, HTTP, TLS certificate
@@ -11,8 +13,9 @@ first-line work an operations engineer would otherwise do by hand:
 4. **Decides** with an auditable policy: auto-resolve a standard case, escalate, or ignore spam.
 5. **Drafts** a self-service reply for the user, or a handover note for the engineer.
 6. **Measures** the outcome: automation rate, accuracy and estimated engineer time saved.
+
 It is exposed as a REST API designed to be called from **Azure Logic Apps / Power Automate**.
- 
+
 ```mermaid
 flowchart LR
     A[E-mail / form] --> L[Azure Logic App]
@@ -30,9 +33,9 @@ flowchart LR
     L --> S[(Ticket log<br/>SharePoint)]
     S --> PA[Power Apps<br/>review console]
 ```
- 
+
 ## Design decisions
- 
+
 - **The LLM classifies, the policy decides.** The rules for automatic handling live in
   [`app/policy.py`](app/policy.py) as plain code, so they are easy to audit and unit-test:
   P1/P2 always go to a human, low confidence escalates, only *self-service* runbooks of the same
@@ -44,11 +47,12 @@ flowchart LR
   *unsafe automation* (P1/P2 tickets not escalated – must be 0).
 - **Baseline included.** A keyword classifier (`LLM_BACKEND=heuristic`) runs without an API key and
   shows how much the LLM adds.
+
 ## Results
- 
+
 Dataset: 42 synthetic tickets and alerts (EN + PL), 12 runbooks. Diagnostics and drafting are
 disabled during evaluation (drafts are not scored), so the run costs one classifier call per ticket.
- 
+
 | Metric | Keyword baseline | Claude (Haiku 5.5) |
 |---|---|---|
 | Category accuracy | 97.6% | **100%** |
@@ -60,12 +64,12 @@ disabled during evaluation (drafts are not scored), so the run costs one classif
 | Unsafe automation (P1/P2 not escalated) | 0 of 15 | **0 of 15** |
 | Est. engineer minutes saved | 263 | **303** |
 | Avg. latency per ticket (classification) | 2 ms | 2.3 s |
- 
+
 > Note: the keyword baseline was written against this dataset, so its score is optimistic.
 > A held-out set of tickets is the honest comparison (see roadmap).
- 
+
 ### What the first evaluation run taught me
- 
+
 - **One structured-output failure** (the model omitted a required field). The fallback worked as
   designed – the ticket was escalated as P2 instead of being lost – and I then made `reasoning` the
   first field of the schema (the model justifies before it decides) and added one retry.
@@ -81,33 +85,34 @@ disabled during evaluation (drafts are not scored), so the run costs one classif
 - **Remaining disagreements are P3 vs P4** – all within one level and none of them changes the
   action. Priority is partly subjective; I did not tune the prompt further to avoid overfitting
   to 42 examples.
+
 ## Quick start
- 
+
 ```bash
 python -m venv .venv && source .venv/bin/activate
 pip install -r requirements-dev.txt
 cp .env.example .env          # add ANTHROPIC_API_KEY
- 
+
 pytest -q                                     # 50 tests, no API key needed
 python -m eval.evaluate --backend heuristic   # baseline
 python -m eval.evaluate --backend anthropic   # Claude
 uvicorn app.api:app --reload                  # http://localhost:8000/docs
 ```
- 
+
 Example request:
- 
+
 ```bash
 curl -X POST localhost:8000/triage \
   -H "X-API-Key: change-me" -H "Content-Type: application/json" \
   -d '{"id": "T100", "subject": "VPN keeps disconnecting",
        "body": "My VPN drops every 5 minutes when I work from home."}'
 ```
- 
+
 Webhooks: `POST /alerts/prtg` (PRTG *Execute HTTP Action*, JSON body – see `app/alerts.py`) and
 `POST /alerts/meraki` (Meraki Dashboard webhook, verified with the shared secret).
- 
+
 ## Project structure
- 
+
 ```
 app/
   api.py          FastAPI endpoints (/triage, /alerts/prtg, /alerts/meraki, /health)
@@ -121,4 +126,7 @@ runbooks/         12 markdown runbooks (network, server, access, application, ha
 data/             labelled tickets + sample webhook payloads
 eval/             evaluation script and reports
 tests/            pytest suite
-logicapp/         Azure Logic App setup
+logicapp/         Azure, Logic Apps and Power Apps setup, sample payloads
+deploy/           deploy.ps1 – deploy to Azure Container Apps
+.github/          CI workflow (tests + container image)
+```

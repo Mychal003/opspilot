@@ -10,3 +10,5 @@ data
 logicapp
 *.md
 !runbooks/*.md
+.github
+deploy

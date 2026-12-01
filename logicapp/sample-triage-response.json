@@ -1,0 +1,40 @@
+{
+  "ticket_id": "OPS-TEST-1",
+  "category": "network",
+  "priority": "P3",
+  "confidence": 0.9,
+  "summary": "VPN keeps disconnecting (reported by michal@student.pwr.edu.pl)",
+  "reasoning": "keyword scores: {'network': 3}",
+  "diagnostics": [],
+  "runbooks": [
+    {
+      "id": "rb-vpn-connectivity",
+      "title": "VPN connection fails or keeps dropping",
+      "category": "network",
+      "score": 0.919,
+      "self_service": true,
+      "est_minutes": 15
+    },
+    {
+      "id": "rb-dns-resolution",
+      "title": "Hostname does not resolve (DNS issue)",
+      "category": "network",
+      "score": 0.42,
+      "self_service": false,
+      "est_minutes": 20
+    },
+    {
+      "id": "rb-account-lockout",
+      "title": "Account locked out or password expired",
+      "category": "access",
+      "score": 0.377,
+      "self_service": true,
+      "est_minutes": 10
+    }
+  ],
+  "action": "auto_resolve",
+  "action_reason": "standard case covered by self-service runbook 'rb-vpn-connectivity'",
+  "draft_reply": "Hello,\n\nthank you for ticket OPS-TEST-1. Please try these steps:\n\n1. Check that the internet connection works without VPN (open any public website).\n2. Fully quit the VPN client (also from the system tray) and start it again.\n3. Make sure the correct gateway is selected (e.g. `vpn-eu.corp.example`).\n4. Restart the laptop – pending Windows updates often break the VPN adapter.\n5. If you use a hotel / public Wi-Fi, open any website first to accept the captive portal.\n6. Try a phone hotspot to rule out a home router problem.\n\nIf this does not solve the problem, reply to this e-mail and an engineer will take over.\n\nIT Operations Center",
+  "est_minutes_saved": 15,
+  "latency_ms": 7.9
+}

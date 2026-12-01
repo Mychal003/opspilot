@@ -1,0 +1,7 @@
+{
+  "id": "OPS-TEST-1",
+  "source": "email",
+  "reporter": "michal@student.pwr.edu.pl",
+  "subject": "VPN keeps disconnecting",
+  "body": "My VPN drops every 5 minutes when I work from home. Internet works fine."
+}
