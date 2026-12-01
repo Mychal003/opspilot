@@ -1,0 +1,10 @@
+{
+  "device": "srv-wms01",
+  "host": "wms.corp.example",
+  "group": "Production servers",
+  "sensor": "HTTP",
+  "status": "Down",
+  "message": "Timeout (socket error # 10060)",
+  "datetime": "01.12.2026 10:12:44",
+  "priority": "*****"
+}

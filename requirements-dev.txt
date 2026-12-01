@@ -1,0 +1,5 @@
+-r requirements.txt
+pytest>=8.0
+# Optional: vector retrieval with multilingual embeddings (RETRIEVER=chroma)
+chromadb>=0.5
+sentence-transformers>=3.0
