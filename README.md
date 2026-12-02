@@ -14,25 +14,53 @@ first-line work an operations engineer would otherwise do by hand:
 5. **Drafts** a self-service reply for the user, or a handover note for the engineer.
 6. **Measures** the outcome: automation rate, accuracy and estimated engineer time saved.
 
-It is exposed as a REST API designed to be called from **Azure Logic Apps / Power Automate**.
+It runs on **Azure Container Apps** and is wired into an end-to-end **Azure Logic Apps** flow:
+an e-mail arrives → OpsPilot triages it → the ticket is logged in **Dataverse** → the user gets
+an automatic reply or an engineer gets a handover note → a **Power Apps** console shows the
+tickets and the automation KPIs.
 
 ```mermaid
 flowchart LR
-    A[E-mail / form] --> L[Azure Logic App]
-    B[PRTG / Meraki webhook] --> L
-    L -->|POST /triage| API[OpsPilot API<br/>FastAPI + LangGraph]
-    subgraph API
+    A["E-mail with [OPS] in the subject"] --> L[Azure Logic App]
+    B[PRTG / Meraki webhook] -.-> API
+    L -->|POST /triage| API
+    subgraph API["OpsPilot API – Azure Container Apps"]
       C[classify<br/>Claude Haiku] --> D[diagnose<br/>DNS·ping·TCP·HTTP·TLS]
       D --> R[retrieve runbook<br/>BM25 / Chroma]
       R --> P[decide<br/>policy]
       P --> W[draft<br/>Claude Sonnet]
     end
     API --> L
-    L -->|escalate| T[Teams / engineer]
-    L -->|auto_resolve| U[Reply to user]
-    L --> S[(Ticket log<br/>SharePoint)]
-    S --> PA[Power Apps<br/>review console]
+    L --> S[(Dataverse<br/>ticket log)]
+    L -->|escalate| T[E-mail to engineer<br/>with handover note]
+    L -->|auto_resolve| U[Reply to user<br/>with self-service steps]
+    S --> PA[Power Apps<br/>review console + KPIs]
+    GH[GitHub Actions<br/>tests → image] -.->|ghcr.io| API
 ```
+
+## Live demo on Azure
+
+| | |
+|---|---|
+| ![API docs](docs/images/api-docs.png) | ![POST /triage](docs/images/api-triage.png) |
+| **API on Azure Container Apps** – OpenAPI docs of the deployed service | **`POST /triage`** – authenticated with `X-API-Key` |
+| ![Logic App run](docs/images/logicapp-run.png) | ![Logic App designer](docs/images/logicapp-designer.png) |
+| **Logic App run** – e-mail trigger → loop guard → OpsPilot API → Dataverse → Switch | **Routing** – escalation e-mail vs. automatic reply |
+| ![Power Apps – all tickets](docs/images/powerapp-all.png) | ![Power Apps – escalated](docs/images/powerapp-escalated.png) |
+| **Power Apps console** – ticket list, KPIs (automation rate, minutes saved), AI summary and draft | **Filter: Escalated** – the P1 warehouse outage with the engineer handover note |
+
+### How the Logic App works
+
+1. **When a new email arrives (V3)** – only e-mails with `[OPS]` in the subject.
+2. **Loop guard** – replies and forwards (`RE:`, `Odp:`, `FW:`) end the run, so the flow can never
+   trigger itself with its own automatic replies.
+3. **Html to text → HTTP `POST /triage`** (retries disabled to avoid duplicate replies) → **Parse JSON**
+   with a schema that also accepts `draft_reply: null` for ignored spam.
+4. **Add a new row** to the Dataverse table *OpsPilot Tickets*.
+5. **Switch** on the decision: `escalate` → e-mail with the handover note, `auto_resolve` → reply to
+   the sender with self-service steps, `ignore` → nothing.
+
+The exported definition is in [`logicapp/workflow.json`](logicapp/workflow.json) (API key removed).
 
 ## Design decisions
 
@@ -134,4 +162,5 @@ tests/            pytest suite
 logicapp/         Azure, Logic Apps and Power Apps setup, sample payloads
 deploy/           deploy.ps1 – deploy to Azure Container Apps
 .github/          CI workflow (tests + container image)
+docs/images/      screenshots
 ```
