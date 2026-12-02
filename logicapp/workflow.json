@@ -1,0 +1,339 @@
+{
+    "definition": {
+        "metadata": {
+            "notes": {}
+        },
+        "$schema": "https://schema.management.azure.com/providers/Microsoft.Logic/schemas/2016-06-01/workflowdefinition.json#",
+        "contentVersion": "1.0.0.0",
+        "triggers": {
+            "When_a_new_email_arrives_(V3)": {
+                "type": "ApiConnectionNotification",
+                "inputs": {
+                    "host": {
+                        "connection": {
+                            "name": "@parameters('$connections')['office365-1']['connectionId']"
+                        }
+                    },
+                    "fetch": {
+                        "pathTemplate": {
+                            "template": "/v3/Mail/OnNewEmail"
+                        },
+                        "method": "get",
+                        "queries": {
+                            "importance": "Any",
+                            "fetchOnlyWithAttachment": false,
+                            "subjectFilter": "[OPS]",
+                            "folderPath": "Id::AQMkADdlMTAwAGMwNy0xYWYxLTRhNmQtYjU3Ni1hNGZhY2I4Y2YwZTgALgAAA6mi9HDNbvxMmwcqKKZetSkBACdlEMt8pAxLhSZ8l_P9pyYAAAIBDAAAAA=="
+                        }
+                    },
+                    "subscribe": {
+                        "body": {
+                            "NotificationUrl": "@listCallbackUrl()"
+                        },
+                        "pathTemplate": {
+                            "template": "/GraphMailSubscriptionPoke/$subscriptions"
+                        },
+                        "method": "post",
+                        "queries": {
+                            "importance": "Any",
+                            "fetchOnlyWithAttachment": false,
+                            "folderPath": "Id::AQMkADdlMTAwAGMwNy0xYWYxLTRhNmQtYjU3Ni1hNGZhY2I4Y2YwZTgALgAAA6mi9HDNbvxMmwcqKKZetSkBACdlEMt8pAxLhSZ8l_P9pyYAAAIBDAAAAA=="
+                        }
+                    }
+                },
+                "splitOn": "@triggerBody()?['value']",
+                "metadata": {
+                    "Id::AQMkADdlMTAwAGMwNy0xYWYxLTRhNmQtYjU3Ni1hNGZhY2I4Y2YwZTgALgAAA6mi9HDNbvxMmwcqKKZetSkBACdlEMt8pAxLhSZ8l_P9pyYAAAIBDAAAAA==": "Skrzynka odbiorcza"
+                }
+            }
+        },
+        "actions": {
+            "Html_to_text": {
+                "type": "ApiConnection",
+                "inputs": {
+                    "host": {
+                        "connection": {
+                            "name": "@parameters('$connections')['conversionservice']['connectionId']"
+                        }
+                    },
+                    "method": "post",
+                    "body": "<p class=\"editor-paragraph\">@{triggerBody()?['body']}</p>",
+                    "path": "/html2text"
+                },
+                "runAfter": {
+                    "Condition": [
+                        "Succeeded"
+                    ]
+                }
+            },
+            "HTTP": {
+                "type": "Http",
+                "inputs": {
+                    "uri": "https://opspilot-api.thankfulmeadow-12d2ff70.polandcentral.azurecontainerapps.io/triage",
+                    "method": "POST",
+                    "headers": {
+                        "X-API-Key": "API-Key",
+                        "Content-Type": "application/json"
+                    },
+                    "body": {
+                        "id": "@{triggerBody()?['id']}",
+                        "source": "email",
+                        "reporter": "@{triggerBody()?['from']}",
+                        "subject": "@{triggerBody()?['subject']}",
+                        "body": "@{body('Html_to_text')}"
+                    },
+                    "retryPolicy": {
+                        "type": "none"
+                    }
+                },
+                "runAfter": {
+                    "Html_to_text": [
+                        "Succeeded"
+                    ]
+                }
+            },
+            "Parse_JSON": {
+                "type": "ParseJson",
+                "inputs": {
+                    "content": "@body('HTTP')",
+                    "schema": {
+                        "type": "object",
+                        "properties": {
+                            "ticket_id": {
+                                "type": "string"
+                            },
+                            "category": {
+                                "type": "string"
+                            },
+                            "priority": {
+                                "type": "string"
+                            },
+                            "confidence": {
+                                "type": "number"
+                            },
+                            "summary": {
+                                "type": "string"
+                            },
+                            "reasoning": {
+                                "type": "string"
+                            },
+                            "action": {
+                                "type": "string"
+                            },
+                            "action_reason": {
+                                "type": "string"
+                            },
+                            "draft_reply": {
+                                "type": [
+                                    "string",
+                                    "null"
+                                ]
+                            },
+                            "est_minutes_saved": {
+                                "type": "integer"
+                            },
+                            "latency_ms": {
+                                "type": [
+                                    "number",
+                                    "null"
+                                ]
+                            },
+                            "diagnostics": {
+                                "type": "array"
+                            },
+                            "runbooks": {
+                                "type": "array",
+                                "items": {
+                                    "type": "object",
+                                    "properties": {
+                                        "id": {
+                                            "type": "string"
+                                        },
+                                        "title": {
+                                            "type": "string"
+                                        },
+                                        "score": {
+                                            "type": "number"
+                                        }
+                                    }
+                                }
+                            }
+                        },
+                        "required": [
+                            "ticket_id",
+                            "action"
+                        ]
+                    }
+                },
+                "runAfter": {
+                    "HTTP": [
+                        "Succeeded"
+                    ]
+                }
+            },
+            "Condition": {
+                "type": "If",
+                "expression": {
+                    "and": [
+                        {
+                            "equals": [
+                                "@or(startsWith(toLower(triggerBody()?['subject']), 're:'), startsWith(toLower(triggerBody()?['subject']), 'odp:'), startsWith(toLower(triggerBody()?['subject']), 'fw:'))",
+                                "@true"
+                            ]
+                        }
+                    ]
+                },
+                "actions": {
+                    "Terminate": {
+                        "type": "Terminate",
+                        "inputs": {
+                            "runStatus": "Succeeded"
+                        }
+                    }
+                },
+                "else": {
+                    "actions": {}
+                },
+                "runAfter": {}
+            },
+            "Add_a_new_row": {
+                "type": "ApiConnection",
+                "inputs": {
+                    "host": {
+                        "connection": {
+                            "name": "@parameters('$connections')['commondataservice']['connectionId']"
+                        }
+                    },
+                    "method": "post",
+                    "body": {
+                        "crd90_ticketid": "@body('Parse_JSON')['ticket_id']",
+                        "crd90_action": "@body('Parse_JSON')['action']",
+                        "crd90_category": "@body('Parse_JSON')?['category']",
+                        "crd90_confidence": "@body('Parse_JSON')?['confidence']",
+                        "crd90_draft": "@{body('Parse_JSON')?['draft_reply']}",
+                        "crd90_minutessaved": "@body('Parse_JSON')?['est_minutes_saved']",
+                        "crd90_priority": "@body('Parse_JSON')?['priority']",
+                        "crd90_reporter": "@triggerBody()?['from']",
+                        "crd90_source": "email",
+                        "crd90_subject": "@triggerBody()?['subject']",
+                        "crd90_summary": "@body('Parse_JSON')?['summary']"
+                    },
+                    "headers": {
+                        "prefer": "return=representation,odata.include-annotations=*",
+                        "organization": "https://orgf38771a6.crm4.dynamics.com"
+                    },
+                    "path": "/api/data/v9.1/@{encodeURIComponent(encodeURIComponent('crd90_opspilottickets'))}"
+                },
+                "runAfter": {
+                    "Parse_JSON": [
+                        "Succeeded"
+                    ]
+                }
+            },
+            "Switch": {
+                "type": "Switch",
+                "expression": "@body('Parse_JSON')['action']",
+                "default": {
+                    "actions": {}
+                },
+                "cases": {
+                    "Case": {
+                        "actions": {
+                            "Send_an_email_(V2)": {
+                                "type": "ApiConnection",
+                                "inputs": {
+                                    "host": {
+                                        "connection": {
+                                            "name": "@parameters('$connections')['office365']['connectionId']"
+                                        }
+                                    },
+                                    "method": "post",
+                                    "body": {
+                                        "To": "272566@student.pwr.edu.pl",
+                                        "Subject": "OpsPilot escalation ",
+                                        "Body": "<p class=\"editor-paragraph\">@{body('Parse_JSON')?['priority']}<span id=\"@{replace(body('Parse_JSON')?['draft_reply'], decodeUriComponent('<br>'), '&lt;br&gt;')}\"></span></p>",
+                                        "Importance": "Normal"
+                                    },
+                                    "path": "/v2/Mail"
+                                }
+                            }
+                        },
+                        "case": "escalate"
+                    },
+                    "Case_2": {
+                        "actions": {
+                            "Send_an_email_(V2)_1": {
+                                "type": "ApiConnection",
+                                "inputs": {
+                                    "host": {
+                                        "connection": {
+                                            "name": "@parameters('$connections')['office365-2']['connectionId']"
+                                        }
+                                    },
+                                    "method": "post",
+                                    "body": {
+                                        "To": "@triggerBody()?['from']",
+                                        "Subject": "RE: @{triggerBody()?['subject']}",
+                                        "Body": "<p class=\"editor-paragraph\"><span id=\"@{replace(body('Parse_JSON')?['draft_reply'], decodeUriComponent('<br>'), '&lt;br&gt;')}\"></span></p>",
+                                        "Importance": "Normal"
+                                    },
+                                    "path": "/v2/Mail"
+                                }
+                            }
+                        },
+                        "case": "auto_resolve"
+                    }
+                },
+                "runAfter": {
+                    "Add_a_new_row": [
+                        "Succeeded"
+                    ]
+                }
+            }
+        },
+        "outputs": {},
+        "parameters": {
+            "$connections": {
+                "type": "Object",
+                "defaultValue": {}
+            }
+        }
+    },
+    "parameters": {
+        "$connections": {
+            "type": "Object",
+            "value": {
+                "office365-1": {
+                    "id": "/subscriptions/e321ca51-32f0-45e8-98e0-ba68fe830c80/providers/Microsoft.Web/locations/polandcentral/managedApis/office365",
+                    "connectionId": "/subscriptions/e321ca51-32f0-45e8-98e0-ba68fe830c80/resourceGroups/rg-opspilot/providers/Microsoft.Web/connections/office365",
+                    "connectionName": "office365",
+                    "connectionProperties": {}
+                },
+                "conversionservice": {
+                    "id": "/subscriptions/e321ca51-32f0-45e8-98e0-ba68fe830c80/providers/Microsoft.Web/locations/polandcentral/managedApis/conversionservice",
+                    "connectionId": "/subscriptions/e321ca51-32f0-45e8-98e0-ba68fe830c80/resourceGroups/rg-opspilot/providers/Microsoft.Web/connections/conversionservice",
+                    "connectionName": "conversionservice",
+                    "connectionProperties": {}
+                },
+                "commondataservice": {
+                    "id": "/subscriptions/e321ca51-32f0-45e8-98e0-ba68fe830c80/providers/Microsoft.Web/locations/polandcentral/managedApis/commondataservice",
+                    "connectionId": "/subscriptions/e321ca51-32f0-45e8-98e0-ba68fe830c80/resourceGroups/rg-opspilot/providers/Microsoft.Web/connections/commondataservice",
+                    "connectionName": "commondataservice",
+                    "connectionProperties": {}
+                },
+                "office365": {
+                    "id": "/subscriptions/e321ca51-32f0-45e8-98e0-ba68fe830c80/providers/Microsoft.Web/locations/polandcentral/managedApis/office365",
+                    "connectionId": "/subscriptions/e321ca51-32f0-45e8-98e0-ba68fe830c80/resourceGroups/rg-opspilot/providers/Microsoft.Web/connections/office365",
+                    "connectionName": "office365",
+                    "connectionProperties": {}
+                },
+                "office365-2": {
+                    "id": "/subscriptions/e321ca51-32f0-45e8-98e0-ba68fe830c80/providers/Microsoft.Web/locations/polandcentral/managedApis/office365",
+                    "connectionId": "/subscriptions/e321ca51-32f0-45e8-98e0-ba68fe830c80/resourceGroups/rg-opspilot/providers/Microsoft.Web/connections/office365",
+                    "connectionName": "office365",
+                    "connectionProperties": {}
+                }
+            }
+        }
+    }
+}
