@@ -72,6 +72,12 @@ class Settings:
     meraki_shared_secret: str | None = field(
         default_factory=lambda: os.getenv("MERAKI_SHARED_SECRET") or None
     )
+    # Fail closed: an endpoint whose secret is not configured rejects requests (503), unless
+    # this is explicitly set for local development.
+    allow_unauthenticated: bool = field(
+        default_factory=lambda: os.getenv("OPSPILOT_ALLOW_UNAUTHENTICATED", "false").lower()
+        == "true"
+    )
 
 
 def get_settings() -> Settings:

@@ -39,9 +39,14 @@ flowchart LR
 - **The LLM classifies, the policy decides.** The rules for automatic handling live in
   [`app/policy.py`](app/policy.py) as plain code, so they are easy to audit and unit-test:
   P1/P2 always go to a human, low confidence escalates, only *self-service* runbooks of the same
-  category can close a ticket, alerts never get a user-facing reply.
-- **Safety first for diagnostics.** Checks are read-only, have short timeouts, and only touch hosts
-  on `DIAGNOSTICS_ALLOWLIST` (exact names, `*.suffix`, CIDR).
+  category can close a ticket, alerts never get a user-facing reply. A P3/P4 alert is closed as
+  transient only when a check that re-tests the alerting sensor (HTTP, TLS, ping, DNS, TCP) passes:
+  a host that answers ping says nothing about a full disk or high CPU, so those always escalate.
+- **Safety first for diagnostics.** Checks are read-only, have short timeouts, do not follow
+  redirects, and only touch hosts on `DIAGNOSTICS_ALLOWLIST` (exact names, `*.suffix`, CIDR).
+- **Fail closed.** An endpoint whose secret (`OPSPILOT_API_KEY`, `MERAKI_SHARED_SECRET`) is not
+  set answers 503 instead of running open; `OPSPILOT_ALLOW_UNAUTHENTICATED=true` is an explicit
+  opt-in for local experiments.
 - **Never lose a ticket.** If the classifier fails, the ticket is escalated as P2 instead of crashing.
 - **Measured, not assumed.** `eval/evaluate.py` scores the pipeline on a labelled dataset, including
   *unsafe automation* (P1/P2 tickets not escalated – must be 0).
@@ -93,7 +98,7 @@ python -m venv .venv && source .venv/bin/activate
 pip install -r requirements-dev.txt
 cp .env.example .env          # add ANTHROPIC_API_KEY
 
-pytest -q                                     # 50 tests, no API key needed
+pytest -q                                     # no API key needed
 python -m eval.evaluate --backend heuristic   # baseline
 python -m eval.evaluate --backend anthropic   # Claude
 uvicorn app.api:app --reload                  # http://localhost:8000/docs

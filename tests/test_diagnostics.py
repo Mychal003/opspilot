@@ -65,6 +65,26 @@ def test_http_check(http_server):
     assert result.ok and result.detail.startswith("HTTP 200")
 
 
+class RedirectHandler(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        self.send_response(302)
+        self.send_header("Location", "http://example.org/")  # not on the allowlist
+        self.end_headers()
+
+    def log_message(self, *args):
+        pass
+
+
+def test_http_check_does_not_follow_redirects():
+    server = http.server.HTTPServer(("127.0.0.1", 0), RedirectHandler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        result = check_http(f"http://127.0.0.1:{server.server_address[1]}/", 2.0)
+        assert result.ok and result.detail == "HTTP 302"
+    finally:
+        server.shutdown()
+
+
 def test_run_diagnostics_on_local_service(http_server):
     results = run_diagnostics("127.0.0.1", http_server, Category.SERVER, ALLOW, 1.0)
     checks = {r.check: r for r in results}

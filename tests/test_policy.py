@@ -53,11 +53,40 @@ def test_runbook_from_other_category_escalates(settings):
     assert action == Action.ESCALATE
 
 
-def test_transient_alert_auto_resolves_but_not_p1(settings):
-    alert = ticket(Source.ALERT)
-    assert decide(alert, cls(priority=Priority.P2), [rb()], [OK], settings)[0] == Action.AUTO_RESOLVE
-    assert decide(alert, cls(priority=Priority.P1), [rb()], [OK], settings)[0] == Action.ESCALATE
-    assert decide(alert, cls(priority=Priority.P3), [rb()], [OK, FAIL], settings)[0] == Action.ESCALATE
+def alert(subject):
+    return Ticket(id="A1", source=Source.ALERT, subject=subject, body="b")
+
+
+HTTP_OK = CheckResult(check="http", target="https://h/", ok=True, detail="HTTP 200")
+TCP_OK = CheckResult(check="tcp", target="h:443", ok=True, detail="port open")
+
+
+def test_transient_alert_auto_resolves_when_sensor_check_passes(settings):
+    a = alert("[PRTG] WARNING: HTTP on srv-web01")
+    action, reason = decide(a, cls(priority=Priority.P3), [rb()], [OK, TCP_OK, HTTP_OK], settings)
+    assert action == Action.AUTO_RESOLVE and "http" in reason
+
+
+def test_transient_alert_needs_the_matching_check(settings):
+    a = alert("[PRTG] WARNING: HTTP on srv-web01")
+    assert decide(a, cls(priority=Priority.P3), [rb()], [OK, TCP_OK], settings)[0] == Action.ESCALATE
+    assert decide(a, cls(priority=Priority.P3), [rb()], [OK, FAIL, HTTP_OK],
+                  settings)[0] == Action.ESCALATE
+
+
+def test_high_priority_alert_never_auto_resolves(settings):
+    a = alert("[PRTG] DOWN: HTTP on srv-wms01")
+    for p in (Priority.P1, Priority.P2):
+        assert decide(a, cls(priority=p), [rb()], [OK, TCP_OK, HTTP_OK], settings)[0] == Action.ESCALATE
+
+
+def test_unverifiable_alert_escalates_even_if_host_is_up(settings):
+    """Regression: a disk / CPU / interface alert must not be closed because the host pings."""
+    up = [OK, CheckResult(check="ping", target="h", ok=True, detail="ok"), TCP_OK, HTTP_OK]
+    for subject in ("[PRTG] WARNING: Disk Free D: on fs02", "[PRTG] WARNING: CPU Load on vm-app03",
+                    "[PRTG] DOWN: Interface Gi1/0/24 on sw-wro-02"):
+        assert decide(alert(subject), cls(priority=Priority.P3), [rb()], up,
+                      settings)[0] == Action.ESCALATE, subject
 
 
 def test_alert_never_gets_self_service_reply(settings):

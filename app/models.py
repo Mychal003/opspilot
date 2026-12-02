@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
+import hashlib
 from datetime import datetime, timezone
 from enum import Enum
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 
 class Source(str, Enum):
@@ -36,15 +37,53 @@ class Action(str, Enum):
     IGNORE = "ignore"              # spam / phishing / not actionable
 
 
+MAX_SUBJECT_CHARS = 300
+MAX_BODY_CHARS = 8000  # long e-mail threads are truncated, not rejected: never lose a ticket
+# Ticket ids are stored as the Dataverse primary column (100 characters by default). An e-mail
+# internetMessageId can be longer, so long ids are shortened instead of rejected.
+MAX_ID_CHARS = 100
+_ID_HASH_CHARS = 16
+
+
+def shorten_id(value: str) -> str:
+    """Return `value` unchanged if it fits, else a readable prefix plus a hash of the full value.
+
+    Deterministic, so a retried request maps to the same id, and the hash keeps two long ids
+    with a common prefix distinct.
+    """
+    if len(value) <= MAX_ID_CHARS:
+        return value
+    digest = hashlib.sha256(value.encode("utf-8")).hexdigest()[:_ID_HASH_CHARS]
+    return f"{value[:MAX_ID_CHARS - _ID_HASH_CHARS - 1]}~{digest}"
+
+
 class Ticket(BaseModel):
-    id: str
+    id: str = Field(description=f"Shortened with a hash above {MAX_ID_CHARS} chars")
     source: Source = Source.EMAIL
     subject: str
     body: str
-    reporter: str | None = None
-    host: str | None = Field(default=None, description="Affected host, if already known (alerts)")
-    port: int | None = None
+    reporter: str | None = Field(default=None, max_length=300)
+    host: str | None = Field(default=None, max_length=253,
+                             description="Affected host, if already known (alerts)")
+    port: int | None = Field(default=None, ge=1, le=65535)
     created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
+
+    @field_validator("id")
+    @classmethod
+    def _shorten_id(cls, value: str) -> str:
+        return shorten_id(value)
+
+    @field_validator("subject")
+    @classmethod
+    def _truncate_subject(cls, value: str) -> str:
+        return value[:MAX_SUBJECT_CHARS]
+
+    @field_validator("body")
+    @classmethod
+    def _truncate_body(cls, value: str) -> str:
+        if len(value) <= MAX_BODY_CHARS:
+            return value
+        return value[:MAX_BODY_CHARS] + "\n[... truncated by OpsPilot ...]"
 
 
 class Classification(BaseModel):

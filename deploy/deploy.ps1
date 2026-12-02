@@ -28,8 +28,18 @@ $envLine = Get-Content .env -ErrorAction Stop | Where-Object { $_ -match '^ANTHR
 $anthropicKey = ($envLine -replace '^ANTHROPIC_API_KEY=', '').Trim()
 if (-not $anthropicKey) { throw "ANTHROPIC_API_KEY not found in .env" }
 
-# Random key that the Logic App will send in the X-API-Key header
-$apiKey = -join ((48..57) + (97..122) | Get-Random -Count 32 | ForEach-Object { [char]$_ })
+# Random secrets from a cryptographic RNG (Get-Random is not suitable for keys).
+function New-Secret {
+    $bytes = New-Object byte[] 32
+    $rng = [System.Security.Cryptography.RandomNumberGenerator]::Create()
+    try { $rng.GetBytes($bytes) } finally { $rng.Dispose() }
+    -join ($bytes | ForEach-Object { $_.ToString("x2") })
+}
+# API key: the Logic App sends it in the X-API-Key header.
+# Meraki secret: paste it into Meraki Dashboard -> Alerts -> Webhooks -> Shared secret.
+# Both endpoints reject requests (503) while their secret is not set, so none stays open.
+$apiKey = New-Secret
+$merakiSecret = New-Secret
 
 Step "Checking Azure CLI login"
 az account show --query "{subscription:name, user:user.name}" -o table
@@ -54,10 +64,12 @@ if ($LASTEXITCODE -ne 0) { throw "Deployment failed (see the error above)." }
 
 Step "Storing secrets and switching to Claude"
 az containerapp secret set -n $AppName -g $ResourceGroup `
-    --secrets "anthropic-key=$anthropicKey" "api-key=$apiKey" --only-show-errors | Out-Null
+    --secrets "anthropic-key=$anthropicKey" "api-key=$apiKey" "meraki-secret=$merakiSecret" `
+    --only-show-errors | Out-Null
 if ($LASTEXITCODE -ne 0) { throw "Setting secrets failed." }
 az containerapp update -n $AppName -g $ResourceGroup `
-    --set-env-vars "LLM_BACKEND=anthropic" "ANTHROPIC_API_KEY=secretref:anthropic-key" "OPSPILOT_API_KEY=secretref:api-key" `
+    --set-env-vars "LLM_BACKEND=anthropic" "ANTHROPIC_API_KEY=secretref:anthropic-key" `
+                   "OPSPILOT_API_KEY=secretref:api-key" "MERAKI_SHARED_SECRET=secretref:meraki-secret" `
     --only-show-errors | Out-Null
 if ($LASTEXITCODE -ne 0) { throw "Updating environment variables failed." }
 
@@ -81,3 +93,5 @@ Write-Host "`nDONE" -ForegroundColor Green
 Write-Host "API URL : $url"
 Write-Host "Docs    : $url/docs"
 Write-Host "API key : $apiKey   <- save it (password manager); the Logic App needs it"
+Write-Host "Meraki  : $merakiSecret   <- shared secret for the Meraki Dashboard webhook"
+Write-Host "Note: every run of this script generates NEW keys - update the Logic App and Meraki."

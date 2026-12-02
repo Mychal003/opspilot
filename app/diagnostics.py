@@ -13,6 +13,7 @@ import shutil
 import socket
 import ssl
 import subprocess
+import sys
 import time
 from datetime import datetime, timezone
 
@@ -63,11 +64,17 @@ def check_ping(host: str, timeout_s: float) -> CheckResult:
                            detail="ping not available in this environment")
     start = time.perf_counter()
     try:
+        if sys.platform == "win32":  # Windows ping: -n count, -w timeout in ms
+            cmd = ["ping", "-n", "1", "-w", str(max(1, int(timeout_s * 1000))), host]
+        else:
+            cmd = ["ping", "-c", "1", "-W", str(max(1, int(timeout_s))), host]
         proc = subprocess.run(
-            ["ping", "-c", "1", "-W", str(max(1, int(timeout_s))), host],
+            cmd,
             capture_output=True, text=True, timeout=timeout_s + 1,
         )
         ok = proc.returncode == 0
+        if sys.platform == "win32":  # Windows returns 0 for "Destination host unreachable"
+            ok = ok and "TTL=" in proc.stdout.upper()
         return CheckResult(check="ping", target=host, ok=ok, latency_ms=_ms(start),
                            detail="host answers ICMP echo" if ok else "no ICMP reply")
     except (subprocess.TimeoutExpired, OSError) as exc:
@@ -95,7 +102,8 @@ def check_tcp(host: str, port: int, timeout_s: float) -> CheckResult:
 def check_http(url: str, timeout_s: float) -> CheckResult:
     start = time.perf_counter()
     try:
-        resp = httpx.get(url, timeout=timeout_s, follow_redirects=True, verify=False)
+        # redirects are not followed: they could lead to a host that is not on the allowlist
+        resp = httpx.get(url, timeout=timeout_s, follow_redirects=False, verify=False)
         ok = resp.status_code < 500
         return CheckResult(check="http", target=url, ok=ok, latency_ms=_ms(start),
                            detail=f"HTTP {resp.status_code}")

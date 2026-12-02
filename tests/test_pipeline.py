@@ -51,7 +51,8 @@ def test_transient_alert_gets_closure_note(settings, retriever, monkeypatch):
     import app.graph as graph_module
     from app.models import CheckResult, Source
 
-    ok = [CheckResult(check="tcp", target="h:443", ok=True, detail="port open")]
+    ok = [CheckResult(check="tcp", target="h:443", ok=True, detail="port open"),
+          CheckResult(check="http", target="https://h:443/", ok=True, detail="HTTP 200")]
     monkeypatch.setattr(graph_module, "run_diagnostics", lambda *a, **k: ok)
     from app.llm import KeywordClassifier
 
@@ -86,3 +87,25 @@ def test_claude_classifier_retries_invalid_structured_output():
     assert clf.classify(Ticket(id="R1", subject="s", body="b")) == good
     assert FlakyLLM.calls == 2
     assert ValidationError  # imported for clarity of what is being retried
+
+
+def test_long_ticket_is_truncated_not_rejected():
+    from app.models import MAX_BODY_CHARS
+
+    t = Ticket(id="L1", subject="s" * 1000, body="x" * (MAX_BODY_CHARS * 3))
+    assert len(t.subject) == 300
+    assert t.body.startswith("x" * MAX_BODY_CHARS) and t.body.endswith("truncated by OpsPilot ...]")
+
+
+def test_long_id_is_shortened_with_hash_not_rejected():
+    from app.models import MAX_ID_CHARS
+
+    short = "<CAF=abc@mail.gmail.com>"
+    assert Ticket(id=short, subject="s", body="b").id == short
+
+    prefix = "<" + "A" * 250
+    a = Ticket(id=prefix + "1@mail.example>", subject="s", body="b").id
+    b = Ticket(id=prefix + "2@mail.example>", subject="s", body="b").id
+    assert len(a) == len(b) == MAX_ID_CHARS
+    assert a.startswith("<AAA") and a != b                                   # unique per message
+    assert Ticket(id=prefix + "1@mail.example>", subject="s", body="b").id == a  # stable on retry
