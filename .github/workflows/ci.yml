@@ -65,10 +65,10 @@ jobs:
           category: trivy-fs
 
   image:
-    # Build, scan, and only then publish the container (on main, after tests and scans pass).
+    # Build and scan on every PR too, so Dockerfile changes are verified before merge;
+    # publish only from main, after tests and scans pass.
     name: Build, scan and publish image
     needs: [test, security-scan]
-    if: github.event_name == 'push'
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -105,9 +105,11 @@ jobs:
           sarif_file: trivy-image.sarif
           category: trivy-image
       - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
+        if: github.event_name == 'push'
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
       - name: Push image
+        if: github.event_name == 'push'
         run: docker push --all-tags "$IMAGE"
