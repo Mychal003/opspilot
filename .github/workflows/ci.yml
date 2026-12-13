@@ -55,6 +55,7 @@ jobs:
           ignore-unfixed: true
           format: sarif
           output: trivy-fs.sarif
+          limit-severities-for-sarif: true # without this, SARIF output drops the severity filter
           exit-code: "1" # fail the build on a fixable HIGH/CRITICAL finding
       - name: Upload Trivy results to GitHub Security
         if: always() && hashFiles('trivy-fs.sarif') != ''
@@ -95,6 +96,7 @@ jobs:
           ignore-unfixed: true
           format: sarif
           output: trivy-image.sarif
+          limit-severities-for-sarif: true # without this, SARIF output drops the severity filter
           exit-code: "1" # a vulnerable image is never published
       - name: Upload image scan to GitHub Security
         if: always() && hashFiles('trivy-image.sarif') != ''
