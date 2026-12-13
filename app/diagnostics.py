@@ -112,12 +112,14 @@ def _untrusted_tls(exc: BaseException) -> bool:
 def check_http(url: str, timeout_s: float, ca_bundle: str | None = None) -> CheckResult:
     start = time.perf_counter()
     try:
-        # redirects are not followed: they could lead to a host that is not on the allowlist
-        resp = httpx.get(url, timeout=timeout_s, follow_redirects=False,
-                         verify=_trusted_context(ca_bundle))
-        ok = resp.status_code < 500
-        return CheckResult(check="http", target=url, ok=ok, latency_ms=_ms(start),
-                           detail=f"HTTP {resp.status_code}")
+        # Redirects are not followed: they could lead to a host that is not on the allowlist.
+        # The response is streamed and its body is never read - only the status code matters -
+        # so a large or highly compressed body cannot exhaust memory (httpx CVE-2026-142228).
+        with httpx.stream("GET", url, timeout=timeout_s, follow_redirects=False,
+                          verify=_trusted_context(ca_bundle)) as resp:
+            status = resp.status_code
+        return CheckResult(check="http", target=url, ok=status < 500, latency_ms=_ms(start),
+                           detail=f"HTTP {status}")
     except httpx.TimeoutException:
         return CheckResult(check="http", target=url, ok=False, latency_ms=_ms(start),
                            detail="request timed out (service may be hanging)")

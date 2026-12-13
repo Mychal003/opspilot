@@ -2,6 +2,7 @@ import http.server
 import socket
 import sys
 import threading
+import time
 
 import pytest
 
@@ -81,6 +82,38 @@ def test_http_check_does_not_follow_redirects():
     try:
         result = check_http(f"http://127.0.0.1:{server.server_address[1]}/", 2.0)
         assert result.ok and result.detail == "HTTP 302"
+    finally:
+        server.shutdown()
+
+
+class EndlessBodyHandler(http.server.BaseHTTPRequestHandler):
+    """Promises a 1 GB gzip body and then sends it very slowly."""
+
+    def do_GET(self):
+        self.send_response(200)
+        self.send_header("Content-Encoding", "gzip")
+        self.send_header("Content-Length", str(10**9))
+        self.end_headers()
+        try:
+            for _ in range(50):
+                self.wfile.write(b"\x00" * 1024)
+                self.wfile.flush()
+                time.sleep(0.1)
+        except OSError:  # the client closed the connection without reading the body
+            pass
+
+    def log_message(self, *args):
+        pass
+
+
+def test_http_check_does_not_read_the_body():
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), EndlessBodyHandler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        start = time.perf_counter()
+        result = check_http(f"http://127.0.0.1:{server.server_address[1]}/", 2.0)
+        assert result.ok and result.detail == "HTTP 200"
+        assert time.perf_counter() - start < 1.5  # returned after the headers, body not consumed
     finally:
         server.shutdown()
 
