@@ -5,14 +5,19 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     PIP_NO_CACHE_DIR=1
 
-# ping is used by the diagnostics module
-RUN apt-get update && apt-get install -y --no-install-recommends iputils-ping \
+# Apply Debian security updates published after the base image was built (openssl, glibc, zstd...);
+# ping is used by the diagnostics module.
+RUN apt-get update \
+    && apt-get upgrade -y --no-install-recommends \
+    && apt-get install -y --no-install-recommends iputils-ping \
     && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app
 COPY requirements.txt .
 # locked versions with sha256 hashes, wheels only (no setup scripts run at install time)
-RUN pip install --require-hashes --only-binary :all: -r requirements.txt
+# pip is needed only to build the image: removing it drops its vulnerabilities from the runtime image
+RUN pip install --require-hashes --only-binary :all: -r requirements.txt \
+    && pip uninstall -y pip
 
 COPY app ./app
 COPY runbooks ./runbooks
