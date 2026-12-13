@@ -5,40 +5,107 @@ on:
     branches: [main]
   pull_request:
 
+# Least privilege by default; jobs that need more ask for it explicitly.
 permissions:
   contents: read
-  packages: write
+
+# Every third-party action is pinned to a full commit SHA (the comment shows the version).
+# Tags are mutable: in March 2026 most tags of aquasecurity/trivy-action were force-pushed
+# to a credential stealer. Dependabot (.github/dependabot.yml) keeps these SHAs up to date.
 
 jobs:
   test:
+    name: Tests + SonarQube Cloud
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0 # full history: SonarQube needs it for blame and new-code detection
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
         with:
           python-version: "3.12"
           cache: pip
-      - run: pip install -r requirements.txt pytest
-      - run: pytest -q
+          cache-dependency-path: requirements-test.txt
+      - name: Install locked dependencies (hashes, wheels only)
+        run: pip install --require-hashes --only-binary ":all:" -r requirements-test.txt
+      - run: pytest -q --cov=app --cov-report=xml:coverage.xml
+
+      # Secrets are not available to pull requests from forks, so skip the scan there.
+      - name: SonarQube Cloud scan
+        if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository
+        uses: SonarSource/sonarqube-scan-action@70bad232163b09d998ea0707ee80c0ec80798c16 # v8.5.1
+        env:
+          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }} # only this step sees the token
+
+  security-scan:
+    name: Trivy (dependencies, secrets, Dockerfile)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      security-events: write # upload results to the GitHub Security tab
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - name: Trivy filesystem scan
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          scan-type: fs
+          scan-ref: .
+          scanners: vuln,secret,misconfig
+          severity: HIGH,CRITICAL
+          ignore-unfixed: true
+          format: sarif
+          output: trivy-fs.sarif
+          exit-code: "1" # fail the build on a fixable HIGH/CRITICAL finding
+      - name: Upload Trivy results to GitHub Security
+        if: always() && hashFiles('trivy-fs.sarif') != ''
+        uses: github/codeql-action/upload-sarif@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
+        with:
+          sarif_file: trivy-fs.sarif
+          category: trivy-fs
 
   image:
-    # build and publish the container only when tests pass on main
-    needs: test
+    # Build, scan, and only then publish the container (on main, after tests and scans pass).
+    name: Build, scan and publish image
+    needs: [test, security-scan]
     if: github.event_name == 'push'
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write # push to ghcr.io
+      security-events: write
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - name: Image name (GHCR requires lower case)
         run: echo "IMAGE=ghcr.io/${GITHUB_REPOSITORY,,}" >> "$GITHUB_ENV"
-      - uses: docker/login-action@v3
+      - name: Build image (local only, not pushed yet)
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
+        with:
+          context: .
+          load: true
+          push: false
+          tags: |
+            ${{ env.IMAGE }}:latest
+            ${{ env.IMAGE }}:${{ github.sha }}
+      - name: Trivy image scan (OS packages + Python libraries)
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          scan-type: image
+          image-ref: ${{ env.IMAGE }}:${{ github.sha }}
+          severity: HIGH,CRITICAL
+          ignore-unfixed: true
+          format: sarif
+          output: trivy-image.sarif
+          exit-code: "1" # a vulnerable image is never published
+      - name: Upload image scan to GitHub Security
+        if: always() && hashFiles('trivy-image.sarif') != ''
+        uses: github/codeql-action/upload-sarif@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
+        with:
+          sarif_file: trivy-image.sarif
+          category: trivy-image
+      - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-      - uses: docker/build-push-action@v6
-        with:
-          context: .
-          push: true
-          tags: |
-            ${{ env.IMAGE }}:latest
-            ${{ env.IMAGE }}:${{ github.sha }}
+      - name: Push image
+        run: docker push --all-tags "$IMAGE"

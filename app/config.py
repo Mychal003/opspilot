@@ -54,6 +54,10 @@ class Settings:
     diagnostics_timeout_s: float = field(
         default_factory=lambda: float(os.getenv("DIAGNOSTICS_TIMEOUT_S", "2.0"))
     )
+    # PEM bundle of an internal CA, so certificates it issued are trusted by the TLS/HTTP checks
+    diagnostics_ca_bundle: str | None = field(
+        default_factory=lambda: os.getenv("DIAGNOSTICS_CA_BUNDLE") or None
+    )
 
     # Decision policy
     min_confidence: float = field(

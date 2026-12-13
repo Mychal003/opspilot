@@ -12,3 +12,9 @@ logicapp
 !runbooks/*.md
 .github
 deploy
+.claude
+sonar-project.properties
+coverage.xml
+.coverage
+*.sarif
+pylock.toml

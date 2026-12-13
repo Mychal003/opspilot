@@ -178,7 +178,11 @@ P2_SIGNALS = ["whole", "team", "floor", "production", "status: down", "suppliers
 P4_SIGNALS = ["how do i", "how to", "request", "would like", "not a big problem", "annoying",
               "potrzebuję dostępu", "question"]
 
-HOST_RE = re.compile(r"(?<![@\w.-])((?:[a-z0-9-]+\.)+(?:example|local|corp|com|net|org|pl))\b", re.I)
+# Bounded repetition (DNS labels are at most 63 characters) keeps matching linear on long,
+# attacker-controlled e-mail bodies.
+HOST_RE = re.compile(
+    r"(?<![@\w.-])((?:[a-z0-9-]{1,63}\.){1,10}(?:example|local|corp|com|net|org|pl))\b", re.I
+)
 
 
 class KeywordClassifier:

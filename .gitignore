@@ -3,4 +3,10 @@
 __pycache__/
 *.pyc
 .pytest_cache/
-CLAUDE.md
+# local overrides for Claude Code (personal, not shared)
+.claude/settings.local.json
+CLAUDE.local.md
+# CI artefacts
+.coverage
+coverage.xml
+*.sarif

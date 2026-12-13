@@ -99,37 +99,70 @@ def check_tcp(host: str, port: int, timeout_s: float) -> CheckResult:
                            detail=f"connection failed: {exc}", latency_ms=_ms(start))
 
 
-def check_http(url: str, timeout_s: float) -> CheckResult:
+def _trusted_context(ca_bundle: str | None) -> ssl.SSLContext:
+    """Certificate and hostname validation on; an internal CA bundle can be added."""
+    return ssl.create_default_context(cafile=ca_bundle) if ca_bundle else ssl.create_default_context()
+
+
+def _untrusted_tls(exc: BaseException) -> bool:
+    return "CERTIFICATE_VERIFY_FAILED" in str(exc) or isinstance(
+        exc.__cause__ or exc.__context__, ssl.SSLCertVerificationError)
+
+
+def check_http(url: str, timeout_s: float, ca_bundle: str | None = None) -> CheckResult:
     start = time.perf_counter()
     try:
-        # redirects are not followed: they could lead to a host that is not on the allowlist
-        resp = httpx.get(url, timeout=timeout_s, follow_redirects=False, verify=False)
-        ok = resp.status_code < 500
-        return CheckResult(check="http", target=url, ok=ok, latency_ms=_ms(start),
-                           detail=f"HTTP {resp.status_code}")
+        # Redirects are not followed: they could lead to a host that is not on the allowlist.
+        # The response is streamed and its body is never read - only the status code matters -
+        # so a large or highly compressed body cannot exhaust memory (httpx CVE-2026-142228).
+        with httpx.stream("GET", url, timeout=timeout_s, follow_redirects=False,
+                          verify=_trusted_context(ca_bundle)) as resp:
+            status = resp.status_code
+        return CheckResult(check="http", target=url, ok=status < 500, latency_ms=_ms(start),
+                           detail=f"HTTP {status}")
     except httpx.TimeoutException:
         return CheckResult(check="http", target=url, ok=False, latency_ms=_ms(start),
                            detail="request timed out (service may be hanging)")
     except httpx.HTTPError as exc:
+        detail = ("TLS certificate not trusted (see the tls check; internal CA: "
+                  "set DIAGNOSTICS_CA_BUNDLE)" if _untrusted_tls(exc)
+                  else f"request failed: {exc.__class__.__name__}")
         return CheckResult(check="http", target=url, ok=False, latency_ms=_ms(start),
-                           detail=f"request failed: {exc.__class__.__name__}")
+                           detail=detail)
 
 
-def check_tls(host: str, port: int, timeout_s: float, warn_days: int = 14) -> CheckResult:
+def _peer_cert(host: str, port: int, ctx: ssl.SSLContext, timeout_s: float) -> bytes:
+    with socket.create_connection((host, port), timeout=timeout_s) as sock:
+        with ctx.wrap_socket(sock, server_hostname=host) as tls:
+            return tls.getpeercert(binary_form=True)
+
+
+def check_tls(host: str, port: int, timeout_s: float, warn_days: int = 14,
+              ca_bundle: str | None = None) -> CheckResult:
+    """Is the certificate trusted, and how long until it expires?
+
+    The handshake is validated first. Only when validation fails is the certificate read a
+    second time without validation, to report *why* it fails (expired, self-signed, wrong
+    host). Nothing is sent over that connection and the check is then reported as failed.
+    """
     target = f"{host}:{port}"
-    ctx = ssl.create_default_context()
-    ctx.check_hostname = False
-    ctx.verify_mode = ssl.CERT_NONE  # we only read the expiry date, trust is not evaluated here
     start = time.perf_counter()
+    problem = None
     try:
-        with socket.create_connection((host, port), timeout=timeout_s) as sock:
-            with ctx.wrap_socket(sock, server_hostname=host) as tls:
-                der = tls.getpeercert(binary_form=True)
+        try:
+            der = _peer_cert(host, port, _trusted_context(ca_bundle), timeout_s)
+        except ssl.SSLCertVerificationError as exc:
+            problem = exc.verify_message or exc.reason or "verification failed"
+            inspect = ssl.create_default_context()
+            inspect.check_hostname = False
+            inspect.verify_mode = ssl.CERT_NONE  # read-only inspection of a certificate already rejected above
+            der = _peer_cert(host, port, inspect, timeout_s)
         not_after = _cert_not_after(der)
         days = (not_after - datetime.now(timezone.utc)).days
-        ok = days >= warn_days
-        detail = (f"certificate expired {-days} days ago" if days < 0
+        expiry = (f"certificate expired {-days} days ago" if days < 0
                   else f"certificate valid for {days} more days (until {not_after:%Y-%m-%d})")
+        ok = problem is None and days >= warn_days
+        detail = f"certificate not trusted ({problem}); {expiry}" if problem else expiry
         return CheckResult(check="tls", target=target, ok=ok, detail=detail, latency_ms=_ms(start))
     except (OSError, ssl.SSLError, ValueError) as exc:
         return CheckResult(check="tls", target=target, ok=False, latency_ms=_ms(start),
@@ -147,6 +180,7 @@ def run_diagnostics(
     category: Category,
     allowlist: list[str],
     timeout_s: float = 2.0,
+    ca_bundle: str | None = None,
 ) -> list[CheckResult]:
     """Pick checks that make sense for the ticket and run them against an allowed host."""
     if not is_allowed(host, allowlist):
@@ -163,8 +197,8 @@ def run_diagnostics(
         tcp = check_tcp(host, port, timeout_s)
         results.append(tcp)
         if tcp.ok and port in (443, 8443):
-            results.append(check_tls(host, port, timeout_s))
-            results.append(check_http(f"https://{host}:{port}/", timeout_s))
+            results.append(check_tls(host, port, timeout_s, ca_bundle=ca_bundle))
+            results.append(check_http(f"https://{host}:{port}/", timeout_s, ca_bundle))
         elif tcp.ok and port in (80, 8080, 8000):
             results.append(check_http(f"http://{host}:{port}/", timeout_s))
     return results
