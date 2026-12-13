@@ -17,3 +17,4 @@ sonar-project.properties
 coverage.xml
 .coverage
 *.sarif
+pylock.toml

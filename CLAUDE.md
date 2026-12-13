@@ -20,11 +20,17 @@ uvicorn app.api:app --reload                        # local API, docs at /docs
 Ranges live in `requirements.in` (runtime) and `requirements-test.in` (runtime + pytest).
 `requirements.txt` and `requirements-test.txt` are generated lock files with sha256 hashes,
 installed with `--require-hashes --only-binary :all:` in the Dockerfile and CI. Never edit them
-by hand; after changing an `.in` file, regenerate both with the command in their header, e.g.
+by hand; after changing an `.in` file, regenerate all three lock files (commands are in their
+headers):
 
 ```bash
 uv pip compile requirements.in --universal --python-version 3.12 --generate-hashes --only-binary :all: -o requirements.txt
+uv pip compile requirements-test.in --universal --python-version 3.12 --generate-hashes --only-binary :all: -o requirements-test.txt
+uv pip compile requirements.in --universal --python-version 3.12 --only-binary :all: -o pylock.toml
 ```
+
+`pylock.toml` (PEP 751) is what SonarQube's dependency analysis reads; `tests/test_lockfiles.py`
+fails if it drifts from `requirements.txt`.
 
 ## Layout
 
