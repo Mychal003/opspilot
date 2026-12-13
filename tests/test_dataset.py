@@ -31,3 +31,19 @@ def test_expected_action_follows_policy(dataset, runbooks, settings):
         matches = [by_id[label["runbook"]].to_match(1.0)] if label["runbook"] else []
         action, reason = decide(ticket, c, matches, [], settings)
         assert action.value == label["action"], f"{ticket.id}: {reason}"
+
+
+def test_evaluation_only_loads_datasets_from_data_dir(tmp_path):
+    from pathlib import Path
+
+    import pytest
+
+    from eval.evaluate import ROOT, load_dataset
+
+    assert load_dataset(ROOT / "data" / "tickets.jsonl")  # the real dataset still loads
+
+    outside = tmp_path / "tickets.jsonl"
+    outside.write_text("", encoding="utf-8")
+    for bad in (outside, Path("data/../app/config.py"), Path("../etc/passwd")):
+        with pytest.raises(SystemExit):
+            load_dataset(bad)

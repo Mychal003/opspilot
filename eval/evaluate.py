@@ -32,7 +32,19 @@ from app.models import Action, Category, Priority, Ticket  # noqa: E402
 PRIORITY_RANK = {p: i for i, p in enumerate(Priority)}
 
 
+DATA_DIR = (ROOT / "data").resolve()
+
+
+def safe_dataset_path(path: Path) -> Path:
+    """Only datasets inside data/ can be loaded (the CLI may be run by an AI coding agent)."""
+    resolved = (path if path.is_absolute() else Path.cwd() / path).resolve()
+    if not resolved.is_relative_to(DATA_DIR) or resolved.suffix != ".jsonl":
+        raise SystemExit(f"dataset must be a .jsonl file inside {DATA_DIR}")
+    return resolved
+
+
 def load_dataset(path: Path) -> list[tuple[Ticket, dict]]:
+    path = safe_dataset_path(path)
     rows = []
     for line in path.read_text(encoding="utf-8").splitlines():
         if line.strip():

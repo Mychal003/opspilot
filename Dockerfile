@@ -11,7 +11,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends iputils-ping \
 
 WORKDIR /app
 COPY requirements.txt .
-RUN pip install -r requirements.txt
+# locked versions with sha256 hashes, wheels only (no setup scripts run at install time)
+RUN pip install --require-hashes --only-binary :all: -r requirements.txt
 
 COPY app ./app
 COPY runbooks ./runbooks

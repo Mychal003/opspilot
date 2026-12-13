@@ -67,7 +67,8 @@ class TriagePipeline:
             return {"diagnostics": []}
         results = run_diagnostics(host, c.affected_port or state["ticket"].port, c.category,
                                   self.settings.diagnostics_allowlist,
-                                  self.settings.diagnostics_timeout_s)
+                                  self.settings.diagnostics_timeout_s,
+                                  self.settings.diagnostics_ca_bundle)
         return {"diagnostics": results}
 
     def _retrieve(self, state: TriageState) -> TriageState:
